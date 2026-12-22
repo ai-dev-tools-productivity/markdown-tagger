@@ -1,0 +1,84 @@
+const vscode = require("vscode"), fs = require("fs"), path = require("path"), assert = require("assert");
+const wait = ms => new Promise(r => setTimeout(r, ms)), cmd = (c, ...a) => vscode.commands.executeCommand("mdTagger." + c, ...a);
+const report = s => fs.appendFileSync(process.env.MDT_OUT || path.join(require("os").tmpdir(), "mdt-out.txt"), s + "\n");
+report("suite loaded");
+const limit = (p, name, ms = 8000) => Promise.race([p, wait(ms).then(() => { throw new Error("stalled: " + name); })]);
+exports.run = async () => { try { await main(); } catch (e) { report(String(e.stack || e)); report("finished: 1 failed"); throw e; } };
+async function main() {
+  const ws = vscode.workspace.workspaceFolders[0].uri.fsPath, out = report;
+  const api = await limit(vscode.extensions.getExtension("puzzle-games-studio.markdown-tagger").activate(), "activate");
+  const make = async (n, t) => { fs.mkdirSync(path.dirname(path.join(ws, n)), { recursive: true }); fs.writeFileSync(path.join(ws, n), t); const d = await limit(vscode.workspace.openTextDocument(path.join(ws, n)), "open " + n, 5000); const e = await limit(vscode.window.showTextDocument(d), "show " + n, 5000); for (let i = 0; i < 40 && vscode.window.activeTextEditor !== e; i++) await wait(50); await wait(150); assert.strictEqual(vscode.window.activeTextEditor, e, "editor is active"); return { d, e, u: d.uri.toString() }; };
+  const pick = (e, s, from = 0) => { const t = e.document.getText(), i = t.indexOf(s, from); e.selection = new vscode.Selection(e.document.positionAt(i), e.document.positionAt(i + s.length)); };
+  const until = async f => { for (let i = 0; i < 60; i++) { if (f()) return; await wait(100); } throw new Error("timed out: " + f); };
+  const disk = async (d, t) => { for (let i = 0; ; i++) try { return fs.writeFileSync(d.uri.fsPath, t); } catch (e) { if (i > 20) throw e; await wait(100); } }; // VS Code may still hold the file
+  let bad = 0; const T = {
+    async "tag a selection and copy it (CRLF file)"() {
+      const { e, u, d } = await make("docs/a.md", "# Trip\r\n\r\nWe leave at at six.\r\n\r\n## Bags\r\n\r\nPack very light bags.\r\n");
+      pick(e, "Pack very light bags."); await cmd("tag", { kind: "rewrite", note: "Say how light" });
+      assert.strictEqual(api.get(u).tags[0].quote, "Pack very light bags."); await cmd("copy"); const c = await vscode.env.clipboard.readText();
+      for (const x of ["`docs/a.md`", '(Line 7, under "Bags")', "Note: Say how light", "Pack very light bags."]) assert(c.includes(x), x);
+      assert.strictEqual(d.isDirty, false); assert.strictEqual(fs.readFileSync(d.uri.fsPath, "utf8").includes("Say how light"), false);
+    },
+    async "spotted problems show, can be tagged and ignored"() {
+      const { d, u } = await make("docs/b.md", "# A\n\nTODO: write\n\nthe the end\n"); const diag = () => vscode.languages.getDiagnostics(d.uri).filter(x => x.source === "Markdown Tagger"); await until(() => diag().length === 2); const g = diag(); assert.strictEqual(g.length, 2);
+      let acts = []; for (let i = 0; i < 20 && !acts.length; i++) { acts = await vscode.commands.executeCommand("vscode.executeCodeActionProvider", d.uri, g[0].range); if (!acts.length) await wait(150); } assert(acts.some(a => a.title === "Tag this for Claude"), JSON.stringify([acts, g, api.spots.get(u)]));
+      const [a, b] = api.spots.get(u); await cmd("tagSpotted", { u, s: a }); await cmd("ignoreSpotted", { u, s: b }); assert.strictEqual(api.get(u).tags.length, 1); assert.strictEqual(api.spots.get(u).length, 0);
+      await cmd("resetIgnored"); assert.strictEqual(api.spots.get(u).length, 1);
+    },
+    async "tags follow typing, undo restores them"() {
+      const { e, d, u } = await make("c.md", "one\r\n\r\ntwo words\r\n"); pick(e, "two words"); await cmd("tag", { kind: "fix" });
+      await e.edit(b => b.insert(new vscode.Position(0, 0), "zero\n")); let t = api.get(u).tags[0]; assert.strictEqual(t.quote, "two words"); assert.strictEqual(t.a, 10);
+      await e.edit(b => b.insert(new vscode.Position(3, 3), " big")); t = api.get(u).tags[0]; assert.strictEqual(t.quote, "two big words"); assert(!t.gone);
+      await e.edit(b => b.delete(d.lineAt(3).range)); assert(api.get(u).tags[0].gone);
+      await vscode.commands.executeCommand("undo"); await wait(100); assert(!api.get(u).tags[0].gone, "undo " + JSON.stringify([d.getText(), api.get(u).tags])); await d.save();
+    },
+    async "the first keystroke in a saved file counts as typing"() {
+      const { e, u, d } = await make("i.md", "# A\n\nsome taged words\n"); pick(e, "some taged words"); await cmd("tag", { kind: "fix" }); assert.strictEqual(d.isDirty, false);
+      await e.edit(b => b.insert(new vscode.Position(2, 8), "g")); await wait(100); const t = api.get(u).tags[0]; assert(!t.gone); assert.strictEqual(t.quote, "some tagged words"); await d.save();
+    },
+    async "fast typing never loses or shifts a tag, and tags are saved"() {
+      const { e, d, u } = await make("g.md", "# A\n\nkeep this phrase\n"); pick(e, "keep this phrase"); await cmd("tag", { kind: "fix", note: "n" });
+      for (let i = 0; i < 60; i++) await e.edit(b => b.insert(new vscode.Position(1, 0), i % 9 ? "x" : "y\n"));
+      const t = api.get(u).tags[0]; assert.strictEqual(d.getText().slice(t.a, t.b), "keep this phrase"); assert.strictEqual(t.quote, "keep this phrase");
+      const s = await api.stored(u); assert.strictEqual(s.tags[0].a, t.a); await d.save();
+    },
+    async "text changed on disk is marked as changed, the rest stays"() {
+      const { e, d, u } = await make("e.md", "# A\n\nfirst bad line\n\nsecond line here\n"); pick(e, "first bad line"); await cmd("tag", { kind: "fix" }); pick(e, "second line here"); await cmd("tag", { kind: "ask", note: "Why?" });
+      await disk(d, "# A\n\nnew intro\n\nfirst good line\n\nsecond line here\n"); await until(() => d.getText().includes("good"));
+      const t = api.get(u).tags; assert.strictEqual(!!t[0].gone, true); assert.strictEqual(!!t[1].gone, false); assert(d.getText().slice(t[1].a, t[1].b) === "second line here");
+    },
+    async "blank line, add after"() { const { e, u } = await make("f.md", "# A\n\ntext\n"); e.selection = new vscode.Selection(1, 0, 1, 0); await cmd("tag", { kind: "add", note: "An intro" }); assert.strictEqual(api.get(u).tags.length, 1); assert((await api.build([u])).text.includes("(blank line)")); },
+    async "blank-line note survives edits on both sides"() {
+      const { e, d, u } = await make("h.md", "# Top\n\nfirst\n\nmiddle text here\n\nlast line\n"); e.selection = new vscode.Selection(3, 0, 3, 0); await cmd("tag", { kind: "add", note: "tip" });
+      await disk(d, "# Top\n\nfirst changed\n\nmiddle text here\n\nlast line changed\n"); await until(() => d.getText().includes("last line changed"));
+      const t = api.get(u).tags[0]; assert(!t.gone); assert.strictEqual(d.positionAt(t.a).line, 3);
+      await e.edit(b => b.insert(new vscode.Position(3, 0), "typed words")); assert((await api.build([u])).text.includes('(Line 4, under "Top")')); await d.save();
+      await disk(d, "# Top\n\nfirst changed\n\nnew tip\n\ntyped words\nmiddle text here\n\nlast\n"); await until(() => d.getText().includes("new tip")); assert(api.get(u).tags[0].gone, "done");
+    },
+    async "Backspace and Delete on a tagged blank line keep the note between the same paragraphs"() {
+      for (const [n, key] of [["j.md", "deleteLeft"], ["k.md", "deleteRight"]]) {
+        const { e, d, u } = await make(n, "# Top\n\nfirst\n\nmiddle text here\n\nlast line\n"), say = async w => { const t = (await api.build([u])).text; assert(/right before "middle text here"|Line 4, under "Top"\)\n   Text: \(blank line\)/.test(t), n + " " + w + "\n" + t); };
+        e.selection = new vscode.Selection(3, 0, 3, 0); await cmd("tag", { kind: "add", note: "tip" });
+        await vscode.commands.executeCommand(key); await until(() => d.lineCount === 7); await wait(100); await say("pressed");
+        await vscode.commands.executeCommand("undo"); await until(() => d.lineCount === 8); await wait(100); await say("undone"); await d.save();
+      }
+    },
+    async "a ticked-off note is not copied until undo brings it back"() {
+      const { e, d, u } = await make("l.md", "# Top\n\nfirst\n\nlast line\n"); e.selection = new vscode.Selection(5, 0, 5, 0); await cmd("tag", { kind: "add", note: "tip" });
+      await vscode.commands.executeCommand("deleteLeft"); await until(() => d.lineCount === 5); await wait(100); assert(api.get(u).tags[0].gone); assert.strictEqual((await api.build([u])).text, "");
+      await vscode.commands.executeCommand("undo"); await until(() => d.lineCount === 6); await wait(100); assert(!api.get(u).tags[0].gone); assert((await api.build([u])).n === 1); await d.save();
+    },
+    async "all files together, rename keeps tags"() {
+      await cmd("copyAll"); const c = await vscode.env.clipboard.readText(); assert(c.includes("## docs/a.md") && c.includes("## docs/b.md"));
+      const w = new vscode.WorkspaceEdit(), to = vscode.Uri.file(path.join(ws, "notes")); w.renameFile(vscode.Uri.file(path.join(ws, "docs")), to); await vscode.workspace.applyEdit(w); await wait(500);
+      const u = vscode.Uri.file(path.join(ws, "notes/a.md")).toString(); assert.strictEqual(api.get(u).tags.length, 1); assert(!api.mine().some(x => x.includes("/docs/")));
+    },
+    async "untitled file and side panel"() {
+      const d = await vscode.workspace.openTextDocument({ language: "markdown", content: "# X\n\nhello there" }), e = await vscode.window.showTextDocument(d); await wait(100); pick(e, "hello there"); await cmd("tag", { kind: "shorten" });
+      const kids = api.tree.getChildren(); assert.strictEqual(kids[0].u, d.uri.toString()); const k = api.tree.getChildren(kids[0])[0]; assert.strictEqual(api.tree.getTreeItem(k).label, "Shorten: hello there");
+      await cmd("delete", k); assert.strictEqual(api.get(d.uri.toString()).tags.length, 0); await cmd("preview"); await wait(300); assert(vscode.workspace.textDocuments.some(x => x.uri.scheme === "md-tagger-preview"));
+    }
+  };
+  for (const [n, f] of Object.entries(T)) try { await limit(f(), n); out("ok   " + n); } catch (x) { bad++; out("FAIL " + n + "\n" + x.stack); }
+  out(`finished: ${bad} failed`);
+}

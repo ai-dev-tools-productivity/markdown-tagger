@@ -1,0 +1,86 @@
+{
+  "name": "markdown-tagger",
+  "displayName": "Markdown Tagger",
+  "description": "Tag what needs changing in Markdown files, then copy the notes as one prompt to paste into Claude.",
+  "version": "1.0.0",
+  "publisher": "puzzle-games-studio",
+  "private": true,
+  "license": "UNLICENSED",
+  "icon": "media/icon.png",
+  "engines": { "vscode": "^1.80.0" },
+  "categories": ["Other"],
+  "keywords": ["markdown", "review", "notes", "claude", "prompt"],
+  "main": "./extension.js",
+  "activationEvents": ["onLanguage:markdown", "onLanguage:mdx", "onStartupFinished"],
+  "capabilities": { "untrustedWorkspaces": { "supported": true }, "virtualWorkspaces": true },
+  "contributes": {
+    "commands": [
+      { "command": "mdTagger.tag", "title": "Tag for Claude", "category": "Markdown Tagger", "icon": "$(tag)" },
+      { "command": "mdTagger.copy", "title": "Copy Notes for Claude", "category": "Markdown Tagger", "icon": "$(copy)" },
+      { "command": "mdTagger.copyAll", "title": "Copy Notes from All Tagged Files", "category": "Markdown Tagger", "icon": "$(files)" },
+      { "command": "mdTagger.preview", "title": "Preview What Will Be Copied", "category": "Markdown Tagger", "icon": "$(open-preview)" },
+      { "command": "mdTagger.overall", "title": "Set Overall Instruction", "category": "Markdown Tagger", "icon": "$(note)" },
+      { "command": "mdTagger.tagAllSpotted", "title": "Tag Everything Spotted in This File", "category": "Markdown Tagger", "icon": "$(checklist)" },
+      { "command": "mdTagger.resetIgnored", "title": "Show Ignored Problems Again", "category": "Markdown Tagger" },
+      { "command": "mdTagger.clear", "title": "Clear All Tags in This File", "category": "Markdown Tagger", "icon": "$(clear-all)" },
+      { "command": "mdTagger.edit", "title": "Edit Tag", "category": "Markdown Tagger", "icon": "$(edit)" },
+      { "command": "mdTagger.delete", "title": "Delete Tag", "category": "Markdown Tagger", "icon": "$(trash)" },
+      { "command": "mdTagger.tagSpotted", "title": "Tag This Problem", "category": "Markdown Tagger", "icon": "$(add)" },
+      { "command": "mdTagger.ignoreSpotted", "title": "Ignore This Problem", "category": "Markdown Tagger", "icon": "$(close)" }
+    ],
+    "keybindings": [
+      { "command": "mdTagger.tag", "key": "ctrl+alt+t", "mac": "ctrl+alt+t", "when": "editorTextFocus && mdTagger.active" },
+      { "command": "mdTagger.copy", "key": "ctrl+alt+c", "mac": "ctrl+alt+c", "when": "mdTagger.active" }
+    ],
+    "menus": {
+      "editor/context": [
+        { "command": "mdTagger.tag", "when": "mdTagger.active", "group": "1_modification@1" },
+        { "command": "mdTagger.copy", "when": "mdTagger.active", "group": "1_modification@2" }
+      ],
+      "editor/title": [{ "command": "mdTagger.copy", "when": "mdTagger.active", "group": "navigation" }],
+      "view/title": [
+        { "command": "mdTagger.copy", "when": "view == mdTagger.tags", "group": "navigation@1" },
+        { "command": "mdTagger.preview", "when": "view == mdTagger.tags", "group": "navigation@2" },
+        { "command": "mdTagger.overall", "when": "view == mdTagger.tags", "group": "navigation@3" },
+        { "command": "mdTagger.copyAll", "when": "view == mdTagger.tags", "group": "2_more@1" },
+        { "command": "mdTagger.clear", "when": "view == mdTagger.tags", "group": "2_more@2" },
+        { "command": "mdTagger.resetIgnored", "when": "view == mdTagger.tags", "group": "2_more@3" }
+      ],
+      "view/item/context": [
+        { "command": "mdTagger.edit", "when": "viewItem == tag", "group": "inline@1" },
+        { "command": "mdTagger.delete", "when": "viewItem =~ /^(tag|changed)$/", "group": "inline@2" },
+        { "command": "mdTagger.tagSpotted", "when": "viewItem == spotted", "group": "inline@1" },
+        { "command": "mdTagger.ignoreSpotted", "when": "viewItem == spotted", "group": "inline@2" },
+        { "command": "mdTagger.tagAllSpotted", "when": "viewItem == spottedGroup", "group": "inline@1" }
+      ],
+      "commandPalette": [
+        { "command": "mdTagger.tag", "when": "mdTagger.active" },
+        { "command": "mdTagger.copy", "when": "mdTagger.active" },
+        { "command": "mdTagger.clear", "when": "mdTagger.active" },
+        { "command": "mdTagger.tagAllSpotted", "when": "mdTagger.active" },
+        { "command": "mdTagger.resetIgnored", "when": "mdTagger.active" },
+        { "command": "mdTagger.edit", "when": "false" },
+        { "command": "mdTagger.delete", "when": "false" },
+        { "command": "mdTagger.tagSpotted", "when": "false" },
+        { "command": "mdTagger.ignoreSpotted", "when": "false" }
+      ]
+    },
+    "viewsContainers": { "activitybar": [{ "id": "mdTagger", "title": "Markdown Tagger", "icon": "media/tag.svg" }] },
+    "views": { "mdTagger": [{ "id": "mdTagger.tags", "name": "Notes for Claude" }] },
+    "viewsWelcome": [
+      { "view": "mdTagger.tags", "contents": "Open a Markdown file, select the text that needs changing, then right-click and choose Tag for Claude." }
+    ],
+    "configuration": {
+      "title": "Markdown Tagger",
+      "properties": {
+        "mdTagger.includeFullText": { "type": "boolean", "default": true, "description": "Include the whole file in the copied prompt. Turn off if you only paste into a Claude that can open the file itself." },
+        "mdTagger.spotProblems": { "type": "boolean", "default": true, "description": "Point out likely problems in Markdown files: leftover TODOs, broken heading links, empty sections, repeated words, uneven tables and more." }
+      }
+    },
+    "colors": [
+      { "id": "mdTagger.highlight", "description": "Background of tagged text", "defaults": { "dark": "#b8960055", "light": "#ffe36baa", "highContrast": "#00000000", "highContrastLight": "#00000000" } },
+      { "id": "mdTagger.border", "description": "Underline of tagged text", "defaults": { "dark": "#ffc91f", "light": "#c79500", "highContrast": "#ffc91f", "highContrastLight": "#8a6700" } }
+    ]
+  },
+  "scripts": { "test": "node test/core.test.js && node test/run.js", "package": "npx --yes @vscode/vsce package --allow-missing-repository --skip-license" }
+}
