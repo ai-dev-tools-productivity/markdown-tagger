@@ -88,6 +88,22 @@ async function main() {
       await cmd("uncomment", kids()[0]); assert.strictEqual(kids()[0].type, "openItem"); assert.strictEqual(d.isDirty, false);
       const other = vscode.workspace.getConfiguration("mdTagger"); await other.update("openItems", false, true); await until(() => !group()); await other.update("openItems", undefined, true); await until(group);
     },
+    async "the panel says why no open items are listed"() {
+      const says = x => until(() => (api.view.message || "").includes(x)), conf = vscode.workspace.getConfiguration("mdTagger");
+      const { d } = await make("r.md", "# Plan\n\nAll settled.\n"); await says("No open questions or TBDs found in r.md");
+      await make("s.md", "# Plan\n\nBudget: TBD\n"); await until(() => !api.view.message); const g = api.tree.getChildren().find(x => x.type === "openGroup"); await cmd("ignoreOpen", api.tree.getChildren(g)[0]); await says("in s.md is ignored (1)");
+      await cmd("resetIgnored"); assert.strictEqual(api.view.message, undefined); await conf.update("openItems", false, true); await says("turned off"); await conf.update("openItems", undefined, true); await until(() => !api.view.message);
+      await make("t.md", "TBD " + "x".repeat(3e5)); await says("too big"); await vscode.window.showTextDocument(d); await says("r.md");
+    },
+    async "rows keep their id, and the panel only refreshes when a row changed"() {
+      await vscode.commands.executeCommand("workbench.view.extension.mdTagger"); await until(() => api.view.visible);
+      const { e, d, u } = await make("v.md", "# Q\n\nBudget: TBD\n\n- TBD\n- TBD\n\nthe the end\n\nthe the end\n"), all = () => { const out = []; for (const g of api.tree.getChildren()) { out.push(api.tree.getTreeItem(g).id); for (const k of api.tree.getChildren(g)) out.push(api.tree.getTreeItem(k).id); } return out; };
+      await until(() => all().length >= 7); await wait(500); const ids = all(); assert(ids.every(Boolean)); assert.strictEqual(new Set(ids).size, ids.length, "unique " + ids);
+      let fired = 0; const l = api.tree.onDidChangeTreeData(() => fired++); api.refresh(); api.refresh(); assert.strictEqual(fired, 0, "nothing changed");
+      await cmd("reveal", { u, a: 5, b: 16 }); await wait(500); assert.strictEqual(fired, 0, "clicking a row");
+      await e.edit(b => b.insert(new vscode.Position(0, 0), "Intro line here\n\n")); await wait(600); assert(fired > 0, "lines moved"); assert.strictEqual(all()[1], ids[1]);
+      const kids = () => api.tree.getChildren(api.tree.getChildren().find(x => x.type === "openGroup")), id = () => api.tree.getTreeItem(kids()[0]).id, was = id(); fired = 0; await cmd("comment", { ...kids()[0], note: "5k" }); assert(fired > 0, "comment shows"); assert.strictEqual(id(), was); l.dispose(); await d.save();
+    },
     async "document preview opens beside, and the list still jumps in the file"() {
       const { d, u } = await make("p.md", "# Plan\n\nBudget: TBD\n"); await cmd("openPreview"); const tabs = () => vscode.window.tabGroups.all.flatMap(g => g.tabs), pre = () => tabs().find(t => t.input instanceof vscode.TabInputWebview && /markdown/.test(t.input.viewType)); await until(pre); assert.notStrictEqual(pre().group.viewColumn, 1);
       await vscode.commands.executeCommand("workbench.action.focusSecondEditorGroup"); await wait(200); const g = api.tree.getChildren().find(x => x.type === "openGroup"); assert(g, "list stays"); await cmd("reveal", { u, a: 8, b: 19 });

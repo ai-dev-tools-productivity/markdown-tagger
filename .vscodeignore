@@ -2,3 +2,4 @@ test/**
 media/make_icon.py
 .gitignore
 *.vsix
+.github/**

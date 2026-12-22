@@ -2,7 +2,7 @@
   "name": "markdown-tagger",
   "displayName": "Markdown Tagger",
   "description": "Tag what needs changing in Markdown files, then copy the notes as one prompt to paste into Claude.",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "publisher": "ai-dev-tools-productivity",
   "private": true,
   "license": "UNLICENSED",
@@ -80,7 +80,8 @@
     "viewsContainers": { "activitybar": [{ "id": "mdTagger", "title": "Markdown Tagger", "icon": "media/tag.svg" }] },
     "views": { "mdTagger": [{ "id": "mdTagger.tags", "name": "Notes for Claude" }] },
     "viewsWelcome": [
-      { "view": "mdTagger.tags", "contents": "Open a Markdown file, select the text that needs changing, then right-click and choose Tag for Claude." }
+      { "view": "mdTagger.tags", "when": "!mdTagger.hasFile", "contents": "Open a Markdown file to see its open questions and TBDs, and to tag text for Claude." },
+      { "view": "mdTagger.tags", "when": "mdTagger.hasFile", "contents": "To leave a note, select the text that needs changing, then right-click and choose Tag for Claude." }
     ],
     "configuration": {
       "title": "Markdown Tagger",

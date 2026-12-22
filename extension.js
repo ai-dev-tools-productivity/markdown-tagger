@@ -16,7 +16,7 @@ function activate(ctx) {
     });
     return;
   }
-  const store = ctx.globalState, texts = new Map(), spots = new Map(), opens = new Map(), temp = new Map();
+  const store = ctx.globalState, texts = new Map(), spots = new Map(), opens = new Map(), why = new Map(), temp = new Map();
   const changed = new vscode.EventEmitter(), previewChanged = new vscode.EventEmitter();
   const diags = vscode.languages.createDiagnosticCollection("mdTagger");
   const cfg = k => vscode.workspace.getConfiguration("mdTagger").get(k);
@@ -142,12 +142,13 @@ function activate(ctx) {
   // ---- automatic checks, shown as blue squiggles with a quick fix
   const spotKey = (text, s) => s.note + "|" + text.slice(s.a, s.b);
   // What an ignored item is remembered by: its words, plus its surroundings when the same words appear more than once.
-  function openKeys(text, list) {
-    const count = new Map(), nth = new Map(), words = x => text.slice(x.a, x.b); list.forEach(x => count.set(words(x), (count.get(words(x)) || 0) + 1));
+  const openKeys = (text, list) => keyed(text, list, x => "open|" + text.slice(x.a, x.b));
+  function keyed(text, list, base) {
+    const count = new Map(), nth = new Map(); list.forEach(x => count.set(base(x), (count.get(base(x)) || 0) + 1));
     return list.map(x => {
-      const w = words(x); let key = "open|" + w;
-      if (count.get(w) > 1) { key += "|" + text.slice(Math.max(0, x.a - 60), x.a) + "|" + text.slice(x.b, x.b + 60); const n = (nth.get(key) || 0) + 1; nth.set(key, n); key += "|" + n; }
-      return { ...x, key, words: w };
+      let key = base(x);
+      if (count.get(key) > 1) { key += "|" + text.slice(Math.max(0, x.a - 60), x.a) + "|" + text.slice(x.b, x.b + 60); const n = (nth.get(key) || 0) + 1; nth.set(key, n); key += "|" + n; }
+      return { ...x, key, words: text.slice(x.a, x.b) };
     });
   }
   const within = (x, y) => x.a >= y.a && x.b <= y.b;
@@ -158,8 +159,9 @@ function activate(ctx) {
     const u = keyOf(d), text = textOf(d), s = get(u);
     const all = !cfg("openItems") || text.length > 3e5 ? [] : openKeys(text, C.openItems(text)), hidden = all.filter(x => s.skip.includes(x.key) && !commentOn(u, x));
     opens.set(u, all.filter(x => !hidden.includes(x)));
+    why.set(u, !cfg("openItems") ? "off" : text.length > 3e5 ? "big" : hidden.length);
     const settled = x => x.kind === "update" && (hidden.some(o => within(x, o)) || s.tags.some(t => !t.gone && t.kind === "comment" && within(x, t)));
-    const list = !cfg("spotProblems") || text.length > 3e5 ? [] : C.check(text).map(x => ({ ...x, key: spotKey(text, x) }))
+    const list = !cfg("spotProblems") || text.length > 3e5 ? [] : keyed(text, C.check(text), x => spotKey(text, x)).map(x => ({ ...x, row: x.key, key: spotKey(text, x) }))
       .filter(x => !s.skip.includes(x.key) && !s.tags.some(t => !t.gone && t.a === x.a && t.b === x.b && t.auto === x.note) && !settled(x));
     spots.set(u, list);
     diags.set(d.uri, list.map(x => { const g = new vscode.Diagnostic(range(text, x), x.note, vscode.DiagnosticSeverity.Information); g.source = "Markdown Tagger"; return g; }));
@@ -195,13 +197,28 @@ function activate(ctx) {
       const n = live(keyOf(d)).length;
       status.text = `$(tag) ${plural(n, "tag")}`; status.tooltip = n ? "Copy notes for Claude" : "No tags yet. Select text and choose Tag for Claude."; status.show();
     } else status.hide();
-    const o = store.get("overall"); view.message = o ? `Overall: ${o}` : undefined;
-    changed.fire(); previewChanged.fire(previewUri);
+    const o = store.get("overall"), t = target(); vscode.commands.executeCommand("setContext", "mdTagger.hasFile", !!t);
+    const m = [o && `Overall: ${o}`, reason(t)].filter(Boolean).join(" | ") || undefined; if (view.message !== m) view.message = m;
+    // A refresh makes VS Code drop every row for a moment, and a click in that moment is lost. So only refresh when a row really changed.
+    const now = view.visible ? rows() : null; if (now === null || now !== shown) changed.fire();
+    shown = now; previewChanged.fire(previewUri);
+  }
+  let shown = null;
+  const rows = () => { const out = [], walk = n => { const i = tree.getTreeItem(n); out.push([i.id, i.label, i.description, i.tooltip, i.contextValue, i.iconPath && i.iconPath.id, i.command && i.command.arguments]); tree.getChildren(n).forEach(walk); }; tree.getChildren().forEach(walk); return JSON.stringify(out); };
+  // Says in the panel why no open items are listed.
+  function reason(d) {
+    if (!d) return mine().length ? "Open a Markdown file to see its open questions and TBDs." : "";
+    const u = keyOf(d), w = why.get(u), name = nameOf(d.uri).split("/").pop(); if ((opens.get(u) || []).length) return "";
+    if (w === "off") return "The list of open questions and TBDs is turned off in Settings (Markdown Tagger: Open Items).";
+    if (w === "big") return `${name} is too big to check for open questions and TBDs.`;
+    if (w) return `Every open question and TBD in ${name} is ignored (${w}). To see them again, open the ... menu above and choose Show Ignored Items and Problems Again.`;
+    return `No open questions or TBDs found in ${name}.`;
   }
   const redo = u => { const d = openDoc(u); if (d) spot(d); flush(); refresh(); }; // after a command: save at once
 
   // ---- side panel
-  const lineText = (text, t) => { const st = C.starts(text), i = C.lineAt(st, t.a), j = C.lineAt(st, Math.max(t.a, t.b - 1)); return i === j ? `line ${i + 1}` : `lines ${i + 1}-${j + 1}`; };
+  let lines = { text: null }; const startsOf = text => (lines.text === text ? lines : lines = { text, st: C.starts(text) }).st;
+  const lineText = (text, t) => { const st = startsOf(text), i = C.lineAt(st, t.a), j = C.lineAt(st, Math.max(t.a, t.b - 1)); return i === j ? `line ${i + 1}` : `lines ${i + 1}-${j + 1}`; };
   const short = s => { const x = s.replace(/\s+/g, " ").trim(); return x.length > 70 ? x.slice(0, 69) + "…" : x; };
   const tree = {
     onDidChangeTreeData: changed.event,
@@ -223,13 +240,13 @@ function activate(ctx) {
       else if (n.type === "spottedGroup") { i = new vscode.TreeItem("Spotted for you", S.Expanded); i.description = String(spotted(n.u).length); i.iconPath = icon("lightbulb"); }
       else if (n.type === "openGroup") { const l = opens.get(n.u), c = l.filter(x => commentOn(n.u, x)).length; i = new vscode.TreeItem("Open questions and TBDs", S.Expanded); i.description = l.length + (c ? `, ${c} commented` : ""); i.iconPath = icon("question"); }
       else if (n.type === "openItem" || n.type === "commented") {
-        const text = texts.get(n.u) || "", t = commentOn(n.u, n.s), words = text.slice(n.s.a, n.s.b); i = new vscode.TreeItem(short(words.replace(/[*`]|^#+\s+|^\||\|$/g, "")) || short(words));
+        const text = texts.get(n.u) || "", t = commentOn(n.u, n.s), words = n.s.words; i = new vscode.TreeItem(short(words.replace(/[*`]|^#+\s+|^\||\|$/g, "")) || short(words));
         i.description = lineText(text, n.s) + (t ? `: ${short(t.note)}` : ""); i.tooltip = words + (t ? `\n\nYour comment: ${t.note}` : "");
         i.iconPath = t ? icon("comment", "mdTagger.border") : icon(n.s.kind === "question" ? "question" : "circle-large-outline", "editorInfo.foreground");
         i.command = { command: "mdTagger.reveal", title: "Show", arguments: [{ u: n.u, a: n.s.a, b: n.s.b }] };
       }
       else if (n.type === "spotted") {
-        const text = texts.get(n.u) || ""; i = new vscode.TreeItem(n.s.note); i.description = lineText(text, n.s); i.iconPath = icon("info", "editorInfo.foreground"); i.tooltip = `${n.s.note}\n\n${text.slice(n.s.a, n.s.b)}`;
+        const text = texts.get(n.u) || ""; i = new vscode.TreeItem(n.s.note); i.description = lineText(text, n.s); i.iconPath = icon("info", "editorInfo.foreground"); i.tooltip = `${n.s.note}\n\n${n.s.words}`;
         i.command = { command: "mdTagger.reveal", title: "Show", arguments: [{ u: n.u, a: n.s.a, b: n.s.b }] };
       } else {
         i = new vscode.TreeItem(`${C.KINDS[n.t.kind][0]}: ${short(n.t.note || n.t.quote) || "blank line"}`);
@@ -239,6 +256,8 @@ function activate(ctx) {
       }
       if (n.id) i.id = n.u + "#" + n.id;
       if (n.type === "file") i.id = n.u + (n.open ? "#open" : ""); // so the file you switch to opens up
+      if (n.type === "openGroup" || n.type === "spottedGroup") i.id = n.u + "#" + n.type;
+      if (n.s) i.id = n.u + (n.type === "spotted" ? "#spotted|" + n.s.row : "#" + n.s.key); // the same row keeps its id, so a click still finds it after a refresh
       i.contextValue = n.type; return i;
     }
   };
@@ -370,7 +389,7 @@ function activate(ctx) {
       }
     }, { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }),
     vscode.workspace.onDidOpenTextDocument(d => { if (isMd(d)) { load(d); refresh(); } }),
-    vscode.workspace.onDidCloseTextDocument(d => { const u = keyOf(d); diags.delete(d.uri); spots.delete(u); opens.delete(u); setTimeout(() => { if (!openDoc(u)) { texts.delete(u); temp.delete(u); refresh(); } }, 500); }),
+    vscode.workspace.onDidCloseTextDocument(d => { const u = keyOf(d); diags.delete(d.uri); spots.delete(u); opens.delete(u); why.delete(u); setTimeout(() => { if (!openDoc(u)) { texts.delete(u); temp.delete(u); refresh(); } }, 500); }),
     vscode.workspace.onDidChangeTextDocument(edited),
     vscode.workspace.onDidRenameFiles(async e => { for (const f of e.files) await relocate(f.oldUri.toString(), f.newUri.toString()); refresh(); }),
     vscode.window.onDidChangeActiveTextEditor(refresh), vscode.window.onDidChangeVisibleTextEditors(refresh),
@@ -379,6 +398,6 @@ function activate(ctx) {
     }),
     vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration("mdTagger")) { vscode.workspace.textDocuments.forEach(spot); refresh(); } }));
   vscode.workspace.textDocuments.forEach(load); refresh();
-  return { get, put, spots, opens, tree, build, mine, stored: async u => { await flush(); return store.get(K + u); } }; // for the tests
+  return { get, put, spots, opens, tree, view, refresh, build, mine, stored: async u => { await flush(); return store.get(K + u); } }; // for the tests
 }
 module.exports = { activate, deactivate: () => finish() };

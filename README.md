@@ -6,9 +6,9 @@ Nothing is sent anywhere. The only output is your clipboard, and your `.md` file
 
 ## Install
 
-1. In VS Code, open the Extensions panel.
+1. Download the `.vsix` file from the [latest release](https://github.com/ai-dev-tools-productivity/markdown-tagger/releases/latest). In VS Code, open the Extensions panel.
 2. Click the `...` menu at the top, then **Install from VSIX...**
-3. Pick `markdown-tagger-1.2.0.vsix`.
+3. Pick the downloaded file.
 
 Coming from 1.1.0 or older? Version 1.2.0 has a new publisher name, so VS Code treats it as a separate extension. Uninstall the old Markdown Tagger first, or choose **Remove and Reload** when asked. Tags made with the old version don't carry over, so copy your notes before you switch.
 
@@ -47,3 +47,4 @@ The **Open Document Preview** button at the top of the panel shows the formatted
 
 - `node test/core.test.js` tests the logic. `node test/run.js` runs the extension in a real VS Code with a throwaway profile.
 - `npm run package` builds the `.vsix`.
+- To publish a version: set it in `package.json`, describe it in `CHANGELOG.md`, build and commit the `.vsix`, then push a tag such as `v1.2.1`. GitHub creates the release with those notes and the file.
