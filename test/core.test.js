@@ -1,6 +1,6 @@
 // Tests for core.js. Run: node test/core.test.js
 const assert = require("assert");
-const { check, shift, before, reanchor, parts, prompt4, clean, starts, lineAt, around } = require("../core");
+const { check, openItems, shift, before, reanchor, parts, prompt4, clean, starts, lineAt, around } = require("../core");
 const notes = t => check(t).map(x => t.slice(x.a, x.b) + " => " + x.note);
 const has = (t, re) => assert(notes(t).some(n => re.test(n)), re + " not in " + JSON.stringify(notes(t)));
 const none = t => assert.deepStrictEqual(notes(t), []);
@@ -25,6 +25,27 @@ const T = {
     none("# A\n\n<!-- TODO\n# old\n-->\n\ntext\n\n    TODO code\n    TODO more\n\n`a\nTODO b` and Duran Duran\n");
     has("# A\n\nWrite `<!--` first.\n\nTODO real\n\nThen `-->` last.\n", /"TODO"/); has("# A\n\n```\n<!--\n```\n\nTODO real\n\n```\n-->\n```\n", /"TODO"/);
     has("# A\n\n- item\n\n    TODO in a list\n", /"TODO"/); has("# A\n\n`a` TODO `b`\n", /"TODO"/);
+  },
+  "open questions and TBD items"() {
+    const got = t => openItems(t).map(x => x.kind[0] + ":" + t.slice(x.a, x.b)), is = (t, ...l) => assert.deepStrictEqual(got(t), l, t);
+    is("We ship. Who signs off? Fine.", "q:Who signs off?"); is("Budget: TBD\n\n- Host is **to be decided**.\n- plain\n", "t:Budget: TBD", "t:Host is **to be decided**.");
+    is("- [ ] Is SSO needed?\n- [x] Done?\n- [ ] plain task\n- ~~Old?~~\n", "q:Is SSO needed?"); is("- A long one that\n  wraps here?\n", "q:A long one that\n  wraps here?");
+    is("| Item | Known? |\n|---|---|\n| Cost | TBD |\n| Name | yes |\n| Who? | |\n", "t:| Cost | TBD |", "q:| Who? | |");
+    is("`TBD` and TODO.md, [a](http://x/?a) see http://x/?q=1 now\n\n```\nTODO why?\n```\n"); is("<!-- TODO: chart -->\n\n<!-- why? -->\n", "t:TODO: chart"); is("---\nowner: TBD\n---\n\n# A\n", "t:owner: TBD");
+    is("# A\n\n## Install how?\n\nRun it.\n\n## And Mac?\n\n## B\n\nx\n", "q:## And Mac?");
+    is("## Open questions\n\nPlease answer:\n\n1. Pick a database\n   - Postgres\n2. ~~Old~~\n3. Region\n\n## Done\n\n- no\n", "q:Pick a database", "q:Region");
+    is("**Open items:**\n\n- Logo\n\nAfter.\n\n- no\n", "t:Logo"); is("## TBD\n\nThe price\n\n## B\n\nx\n", "t:The price"); is("## Open questions\n\nNone.\n"); is("## TBD\n", "t:## TBD"); is("Cost. TBD.", "t:Cost. TBD."); is("");
+    is("Owner: TBD\nLaunch date: TBD\nStatus: Draft\nBudget: TBD\n", "t:Owner: TBD", "t:Launch date: TBD", "t:Budget: TBD"); is("**Owner:** TBD  \n**Date:** TBD\n", "t:**Owner:** TBD", "t:**Date:** TBD"); is("Owner: TBD. Date: TBD.", "t:Owner: TBD.", "t:Date: TBD.");
+    for (const t of ["Resolved open questions", "No open questions", "How to open items"]) is("## " + t + "\n\n- x\n"); for (const t of ["TODO list", "To-do list", "TBD items", "Items TBD", "Questions for Sam", "Decisions needed", "Unresolved"]) assert.deepStrictEqual(got("## " + t + "\n\n- x\n").map(x => x.slice(2)), ["x"], t);
+    is("**Open question:** region\n", "q:**Open question:** region"); is("|a|b|\n|-|-|\n|x|?|\n", "t:|x|?|"); is("1. \nTBD\n", "t:TBD"); is("Cost is open. TBD. TBC.", "t:Cost is open. TBD. TBC."); is("ok  \nTBD  \nTBD", "t:ok  \nTBD  \nTBD"); is("> Owner: TBD\n> Date: TBD\n", "t:Owner: TBD", "t:Date: TBD"); is("## Open issues\n\n|a|b|\n|-|-|\n|x|Closed|\n|y|Open|\n", "t:|y|Open|");
+  },
+  "long odd lines stay fast"() {
+    const n = 100000, sp = " ".repeat(n), rep = s => s.repeat(n / s.length | 0);
+    for (const s of ["# a" + sp + "b", "a" + rep("!?") + "x", rep(".") + "x", "|a|\n|-|\n|" + rep("a?") + "x|", "**a" + sp + "b**", "## Open questions\n\n- a" + sp + "b", sp + "x", rep(">") + "x", rep("]("), "|a|\n|-|\n|" + rep("ab ") + "|", "a" + sp + "TBD x", "a|b\n" + rep("-|") + "x", rep("TBD "), rep("a: TBD\n"), rep("?)"), rep("- TBD\n")]) { const t0 = Date.now(); openItems(s); const ms = Date.now() - t0; assert(ms < 1500, ms + " ms: " + JSON.stringify(s.slice(0, 30))); }
+  },
+  "comments in the prompt"() {
+    const text = "# A\n\nBudget: TBD\n", p = prompt4([{ name: "x.md", text, tags: [{ a: 5, b: 16, quote: "Budget: TBD", kind: "comment", note: "It is 5k" }] }], {});
+    assert(/\*\*Comment\*\* \(Line 3, under "A"\)/.test(p) && p.includes("Note: It is 5k") && p.includes("use my comment to settle"));
   },
   "tags follow edits"() {
     const t = { a: 4, b: 7, quote: "two" };

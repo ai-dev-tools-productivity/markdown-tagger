@@ -2,8 +2,8 @@
   "name": "markdown-tagger",
   "displayName": "Markdown Tagger",
   "description": "Tag what needs changing in Markdown files, then copy the notes as one prompt to paste into Claude.",
-  "version": "1.1.0",
-  "publisher": "puzzle-games-studio",
+  "version": "1.2.0",
+  "publisher": "ai-dev-tools-productivity",
   "private": true,
   "license": "UNLICENSED",
   "icon": "media/icon.png",
@@ -18,10 +18,14 @@
       { "command": "mdTagger.tag", "title": "Tag for Claude", "category": "Markdown Tagger", "icon": "$(tag)" },
       { "command": "mdTagger.copy", "title": "Copy Notes for Claude", "category": "Markdown Tagger", "icon": "$(copy)" },
       { "command": "mdTagger.copyAll", "title": "Copy Notes from All Tagged Files", "category": "Markdown Tagger", "icon": "$(files)" },
-      { "command": "mdTagger.preview", "title": "Preview What Will Be Copied", "category": "Markdown Tagger", "icon": "$(open-preview)" },
+      { "command": "mdTagger.preview", "title": "Preview What Will Be Copied", "category": "Markdown Tagger", "icon": "$(eye)" },
+      { "command": "mdTagger.openPreview", "title": "Open Document Preview", "category": "Markdown Tagger", "icon": "$(open-preview)" },
+      { "command": "mdTagger.comment", "title": "Comment for Claude", "category": "Markdown Tagger", "icon": "$(comment)" },
+      { "command": "mdTagger.uncomment", "title": "Delete Comment", "category": "Markdown Tagger", "icon": "$(trash)" },
+      { "command": "mdTagger.ignoreOpen", "title": "Ignore This Item", "category": "Markdown Tagger", "icon": "$(close)" },
       { "command": "mdTagger.overall", "title": "Set Overall Instruction", "category": "Markdown Tagger", "icon": "$(note)" },
       { "command": "mdTagger.tagAllSpotted", "title": "Tag Everything Spotted in This File", "category": "Markdown Tagger", "icon": "$(checklist)" },
-      { "command": "mdTagger.resetIgnored", "title": "Show Ignored Problems Again", "category": "Markdown Tagger" },
+      { "command": "mdTagger.resetIgnored", "title": "Show Ignored Items and Problems Again", "category": "Markdown Tagger" },
       { "command": "mdTagger.clear", "title": "Clear All Tags in This File", "category": "Markdown Tagger", "icon": "$(clear-all)" },
       { "command": "mdTagger.edit", "title": "Edit Tag", "category": "Markdown Tagger", "icon": "$(edit)" },
       { "command": "mdTagger.delete", "title": "Delete Tag", "category": "Markdown Tagger", "icon": "$(trash)" },
@@ -35,11 +39,13 @@
     "menus": {
       "editor/context": [
         { "command": "mdTagger.tag", "when": "mdTagger.active", "group": "1_modification@1" },
+        { "command": "mdTagger.comment", "when": "mdTagger.active", "group": "1_modification@1.5" },
         { "command": "mdTagger.copy", "when": "mdTagger.active", "group": "1_modification@2" }
       ],
       "editor/title": [{ "command": "mdTagger.copy", "when": "mdTagger.active", "group": "navigation" }],
       "view/title": [
         { "command": "mdTagger.copy", "when": "view == mdTagger.tags", "group": "navigation@1" },
+        { "command": "mdTagger.openPreview", "when": "view == mdTagger.tags", "group": "navigation@0" },
         { "command": "mdTagger.preview", "when": "view == mdTagger.tags", "group": "navigation@2" },
         { "command": "mdTagger.overall", "when": "view == mdTagger.tags", "group": "navigation@3" },
         { "command": "mdTagger.copyAll", "when": "view == mdTagger.tags", "group": "2_more@1" },
@@ -49,6 +55,9 @@
       "view/item/context": [
         { "command": "mdTagger.edit", "when": "viewItem == tag", "group": "inline@1" },
         { "command": "mdTagger.delete", "when": "viewItem =~ /^(tag|changed)$/", "group": "inline@2" },
+        { "command": "mdTagger.comment", "when": "viewItem =~ /^(openItem|commented)$/", "group": "inline@1" },
+        { "command": "mdTagger.uncomment", "when": "viewItem == commented", "group": "inline@2" },
+        { "command": "mdTagger.ignoreOpen", "when": "viewItem == openItem", "group": "inline@2" },
         { "command": "mdTagger.tagSpotted", "when": "viewItem == spotted", "group": "inline@1" },
         { "command": "mdTagger.ignoreSpotted", "when": "viewItem == spotted", "group": "inline@2" },
         { "command": "mdTagger.tagAllSpotted", "when": "viewItem == spottedGroup", "group": "inline@1" }
@@ -59,6 +68,9 @@
         { "command": "mdTagger.clear", "when": "mdTagger.active" },
         { "command": "mdTagger.tagAllSpotted", "when": "mdTagger.active" },
         { "command": "mdTagger.resetIgnored", "when": "mdTagger.active" },
+        { "command": "mdTagger.comment", "when": "mdTagger.active" },
+        { "command": "mdTagger.uncomment", "when": "false" },
+        { "command": "mdTagger.ignoreOpen", "when": "false" },
         { "command": "mdTagger.edit", "when": "false" },
         { "command": "mdTagger.delete", "when": "false" },
         { "command": "mdTagger.tagSpotted", "when": "false" },
@@ -74,6 +86,7 @@
       "title": "Markdown Tagger",
       "properties": {
         "mdTagger.fileText": { "type": "string", "enum": ["around", "whole", "none"], "default": "around", "enumDescriptions": ["Only the parts around each tag. Keeps the prompt short.", "The whole file. Use it when Claude should see everything or give back a complete file.", "Nothing but the notes. Shortest, for a Claude that can open the file itself, such as Claude Code."], "description": "How much of the file to include in the copied prompt." },
+        "mdTagger.openItems": { "type": "boolean", "default": true, "description": "List open questions and TBD items in the side panel and underline them in the file." },
         "mdTagger.spotProblems": { "type": "boolean", "default": true, "description": "Point out likely problems in Markdown files: leftover TODOs, broken heading links, empty sections, repeated words, uneven tables and more." }
       }
     },

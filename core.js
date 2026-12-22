@@ -7,9 +7,10 @@ const KINDS = {
   update: ["Update", "This is out of date. Update it, and ask me if you don't know the current facts."],
   remove: ["Remove", "Delete this."],
   add: ["Add after", ""],
-  ask: ["Question", ""]
+  ask: ["Question", ""],
+  comment: ["Comment", ""]
 };
-const NEEDS_NOTE = { add: "Say what to add", ask: "Write your question" };
+const NEEDS_NOTE = { add: "Say what to add", ask: "Write your question", comment: "Write your comment" };
 const clean = s => String(s).replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
 function starts(text) { const a = [0]; for (let i = 0; i < text.length; i++) if (text[i] === "\n") a.push(i + 1); return a; }
 function lineAt(st, off) { let lo = 0, hi = st.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (st[m] <= off) lo = m; else hi = m - 1; } return lo; }
@@ -27,15 +28,18 @@ function shape(lines) {
       return;
     }
     if (f && !(f[1][0] === "`" && f[2].includes("`"))) { fence = { c: f[1][0], n: f[1].length, i }; out.push({ code: true }); return; }
-    const h = l.match(/^ {0,3}(#{1,6})(?:\s+(.*?))?(?:\s+#+)?\s*$/);
-    out.push(h ? { h: h[1].length, title: h[2] || "" } : /^\s*>/.test(l) ? { quote: true } : {});
+    const h = l.match(/^ {0,3}(#{1,6})(?=\s|$)/); let title = h ? l.slice(h[0].length).trim() : "";
+    if (title.endsWith("#")) { let k = title.length; while (k && title[k - 1] === "#") k--; if (k && /\s/.test(title[k - 1])) title = title.slice(0, k).trimEnd(); }
+    out.push(h ? { h: h[1].length, title } : /^\s*>/.test(l) ? { quote: true } : {});
   });
   out.open = fence ? fence.i : -1;
   return out;
 }
 const slug = s => s.toLowerCase().trim().replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(^|[^\p{L}\p{N}_])_+([^_]+)_+(?![\p{L}\p{N}_])/gu, "$1$2").replace(/[^\p{L}\p{M}\p{N}\s_-]/gu, "").replace(/\s/g, "-");
+// A table's |---|---| line. (Kept simple on purpose: one pass, so long lines stay fast.)
+const divider = l => /^[\s>|:-]+$/.test(l) && l.includes("-");
 // The text with comments and code blanked out (same length, same lines), so the checks skip them.
-function plain(text, lines, sh) {
+function plain(text, lines, sh, comments) {
   const blank = m => m.replace(/[^\n]/g, "\0"), out = lines.slice();
   let list = false;
   for (let i = 0; i < lines.length; i++) {
@@ -44,7 +48,7 @@ function plain(text, lines, sh) {
     if (!list && /^( {4}|\t)/.test(lines[i]) && (!i || !lines[i - 1].trim() || out[i - 1].startsWith("\0"))) out[i] = blank(out[i]);
   }
   // comments, and code spans within one paragraph: whichever opens first wins
-  return out.join("\n").replace(/<!--[^]*?-->|(?<!`)(`+)(?!`)(?:(?!\n[ \t\0]*\n)[^])*?(?<!`)\1(?!`)/g, blank).split("\n");
+  return out.join("\n").replace(/<!--[^]*?-->|(?<!`)(`+)(?!`)(?:(?!\n[ \t\0]*\n)[^])*?(?<!`)\1(?!`)/g, m => comments && m[0] === "<" ? m : blank(m)).split("\n");
 }
 
 // Automatic checks. Each result: {a, b, kind, note}
@@ -94,6 +98,81 @@ function check(text) {
     for (let j = i; j < lines.length && lines[j].includes("|") && !sh[j].code; j++) if (cells(lines[j]) !== n) hit(j, 0, lines[j].length, "fix", `This table row has ${cells(lines[j])} cells but the header has ${n}.`);
   }
   return out.sort((x, y) => x.a - y.a || x.b - y.b);
+}
+
+// Open questions and TBD items. Each result: {a, b, kind: "question" | "tbd"}
+// Found by: a placeholder (TBD, TODO, ???...), a sentence ending in "?", or being listed under a heading like "Open questions".
+const HOLD = /(?<![\p{L}\p{N}_-])(?:TODO|FIXME|XXX|T\.B\.D\.?|[Tt][Bb][DdCcAa]|TDB|tdb|[Tt]odo(?=:))(?![\p{L}\p{N}_-]|\.\w)|\b[Tt]o be (?:decided|determined|confirmed|defined|finali[sz]ed|announced|discussed|agreed)\b|(?<!\?)\?\?+/u;
+const THING = "(?:questions?|items?|points?|issues?|decisions?|topics?)";
+const OPEN = new RegExp(`^(?:\\d[\\d.)]*\\s*)?(?:.*\\b(?:open|outstanding|unresolved|unanswered|undecided|pending)\\s+${THING}\\b.*|questions|questions (?:for|to)\\b.*|decisions (?:needed|to make|pending)|unresolved|undecided|(?:tb[dca]s?|tdb|to[ -]?dos?)(?:\\s+(?:items?|list|points?))?|${THING} (?:tb[dca]|tdb|to be \\w+)|to be (?:decided|determined|confirmed|defined|discussed))$`, "i");
+const SHUT = /^(?:\d[\d.)]*\s*)?(?:resolved|closed|answered|settled|decided|past|previous|former|no|how|why|when|what)\b/i, INLINE = new RegExp(`^[*_]*open\\s+${THING}[*_]*\\s?:[*_]*\\s*[^\\s*_]`, "i");
+const LABEL = /^[\s>]*[*_]{0,3}\p{Lu}[^:.?!\n]{0,40}:/u, CLOSERS = ")\"'*_”’]";
+const bare = s => { if (s.length > 200) return ""; const t = s.replace(/[*_`~]/g, "").replace(/\{#[^{}]*\}$/, "").trim(); return t.endsWith(":") ? t.slice(0, -1).trim() : t; };
+const isOpen = s => { const t = bare(s); return t.length < 60 && OPEN.test(t) && !SHUT.test(t); };
+const asking = s => { let k = s.length; while (k && /\s/.test(s[k - 1])) k--; while (k && CLOSERS.includes(s[k - 1])) k--; return !!k && "?？".includes(s[k - 1]) && /[\p{L}\p{N}]/u.test(s); };
+const LIST = /^([\s>]*)(?:[-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?/, UNDERLINE = /^ {0,3}(=+|-+)\s*$/;
+function openItems(text) {
+  const rows = text.split("\n"), st = starts(text), sh = shape(rows), out = [];
+  const links = s => s.replace(/\]\((?:[^()\n]|\([^()\n]*\))*\)/g, m => "]" + "\0".repeat(m.length - 1));
+  const q = links(plain(text, rows, sh).join("\n")), h = links(plain(text, rows, sh, true).join("\n")); // questions: no comments or code; placeholders: comments count
+  const blank = i => i >= rows.length || !rows[i].trim(), stop = i => blank(i) || sh[i].code || sh[i].h || LIST.test(rows[i]);
+  // 1. cut the file into blocks: headings, list items, table rows, paragraphs
+  const blocks = [];
+  for (let i = 0; i < rows.length; i++) {
+    if (blank(i) || sh[i].code && !sh[i].front) continue;
+    const m = rows[i].match(LIST), from = i, add = (type, x) => { let a = st[from] + (m && type !== "table" ? m[0].length : rows[from].match(/^[\s>]*/)[0].length), b = st[i] + rows[i].length; while (b > a && /\s/.test(text[b - 1])) b--; while (a < b && /\s/.test(text[a])) a++; if (b > a) blocks.push({ type, a, b, ...x }); };
+    if (sh[i].front) { if (rows[i] !== "---") add("front"); continue; }
+    if (sh[i].h) { if (h[st[i]] !== "\0") add("head", { h: sh[i].h, title: sh[i].title }); continue; }
+    if (rows[i].includes("|") && !blank(i + 1) && rows[i + 1].includes("|") && divider(rows[i + 1])) { // table: skip its header
+      for (i += 2; !blank(i) && rows[i].includes("|") && !sh[i].code; i++) { const a = st[i] + rows[i].search(/\S/); blocks.push({ type: "table", a, b: st[i] + rows[i].trimEnd().length }); }
+      i--; continue;
+    }
+    while (!stop(i + 1) && !(UNDERLINE.test(rows[i + 1]))) i++;
+    if (!m && !blank(i + 1) && UNDERLINE.test(rows[i + 1])) { add("head", { h: rows[i + 1].includes("=") ? 1 : 2, title: text.slice(st[from], st[i] + rows[i].length) }); i++; continue; }
+    if (!UNDERLINE.test(rows[from])) add(m ? "list" : "para", m ? { deep: m[1].replace(/>\s?/g, "").length > 1, done: /x/i.test(m[2] || "") } : {});
+  }
+  // 2. mark what sits under an "Open questions" heading, or a line that works as one
+  let sec = null; const secs = [];
+  for (const x of blocks) {
+    const words = text.slice(x.a, x.b), as = x.type === "head" ? x.title : x.type === "para" && words.length < 200 && (/^[*_]{2}.*[*_]{2}:?$|:$/.test(words)) && !words.includes("\n") ? words : null;
+    if (sec && (x.type === "head" ? x.h <= sec.h : sec.h === 7 && x.type === "para" && sec.in.length)) sec = null;
+    if (as !== null && isOpen(as)) { if (!sec || x.type === "head") { sec = { h: x.type === "head" ? x.h : 7, in: [], ask: /question/i.test(as), top: x }; secs.push(sec); } x.title2 = true; continue; }
+    if (sec && x.type !== "head" && x.type !== "front") sec.in.push(x);
+  }
+  for (const s of secs) {
+    const listed = s.in.filter(x => x.type !== "para");
+    for (const x of listed.length ? listed : s.in) if (!x.deep && !(x.type === "table" && /\|\s*(closed|done|resolved|answered|decided)\s*(\||$)/i.test(text.slice(x.a, x.b))) && !/^(none|nothing|n\/a|no open .*|-+)[\s.!]*$/i.test(bare(text.slice(x.a, x.b))) && /[\p{L}\p{N}?]/u.test(h.slice(x.a, x.b))) { x.open = s.ask ? "question" : "tbd"; s.top.used = true; }
+  }
+  // 3. pick the open ones, narrowed to the sentence where possible
+  blocks.forEach((x, n) => {
+    if (x.done || /^~~[^~]+~~[.\s]*$/.test(text.slice(x.a, x.b)) || x.title2 && x.used) return;
+    const asks = (a, b) => x.type === "table" ? q.slice(a, b).split("|").some(asking) : asking(q.slice(a, b));
+    if (x.open) return out.push({ a: x.a, b: x.b, kind: asks(x.a, x.b) ? "question" : x.open });
+    if (x.type === "front") { if (HOLD.test(text.slice(x.a, x.b))) out.push({ a: x.a, b: x.b, kind: "tbd" }); return; }
+    if (x.type === "head") { // a question as a heading is open only while nothing answers it
+      const next = blocks[n + 1], empty = !next || next.type === "head" && next.h <= x.h;
+      if (HOLD.test(h.slice(x.a, x.b))) out.push({ a: x.a, b: x.b, kind: "tbd" }); else if (empty && asks(x.a, x.b)) out.push({ a: x.a, b: x.b, kind: "question" });
+      return;
+    }
+    if (INLINE.test(text.slice(x.a, x.a + 200))) return out.push({ a: x.a, b: x.b, kind: /^[*_]*open\s+question/i.test(text.slice(x.a, x.a + 40)) ? "question" : "tbd" });
+    if (x.type === "table" && h.slice(x.a, x.b).split("|").some(c => c.trim() === "?")) return out.push({ a: x.a, b: x.b, kind: "tbd" });
+    let cuts = [x.a]; if (x.type !== "table") for (const m of h.slice(x.a, x.b).matchAll(/(?<![.!?？।])[.!?？।]+[)"'\]*_”’]*\s+(?=[^\s\p{Ll}])/gu)) cuts.push(x.a + m.index + m[0].length);
+    // "Owner: TBD" and "Date: TBD" on neighbouring lines are separate items, and so are lines with a hard break
+    if (x.type !== "table") for (let p = text.indexOf("\n", x.a); p >= 0 && p < x.b; p = text.indexOf("\n", p + 1)) if (text.slice(p - 2, p) === "  " || text[p - 1] === "\\" || LABEL.test(text.slice(p + 1, p + 60))) { let k = p + 1; while (k < x.b && /[\s>]/.test(text[k])) k++; cuts.push(k); }
+    cuts = [...new Set(cuts)].sort((m, n) => m - n); cuts.push(x.b);
+    for (let k = 0; k + 1 < cuts.length; k++) {
+      let a = cuts[k], b = cuts[k + 1]; while (b > a && /\s/.test(text[b - 1])) b--;
+      const ask = asks(a, b); if (!ask && !HOLD.test(h.slice(a, b))) continue;
+      if (!ask && k && b - a < 20 && !/\p{L}/u.test(text.slice(a, b).replace(HOLD, ""))) { a = cuts[k - 1]; while (out.length && out[out.length - 1].b > a) a = Math.min(a, out.pop().a); } // "TBD." alone says nothing: take the sentence before it too
+      if (text.startsWith("<!--", a) && b - a > 4) { a += 4; while (a < b && /\s/.test(text[a])) a++; }
+      if (b - a > 3 && text.slice(b - 3, b) === "-->") { b -= 3; while (b > a && /\s/.test(text[b - 1])) b--; }
+      let e = b; while (e > a && /[\s>]/.test(text[e - 1])) e--; const nl = text.indexOf("\n", e); if (nl >= 0 && nl < b) b = nl; // the next line's quote mark
+      while (b > a && /\s/.test(text[b - 1])) b--; while (a < b && /\s/.test(text[a])) a++;
+      if (b <= a) continue;
+      out.push({ a, b, kind: ask ? "question" : "tbd" });
+    }
+  });
+  return out;
 }
 
 // Follow one edit: characters s..e of the old text became len new characters.
@@ -168,7 +247,7 @@ function headings(text, rows, sh) {
   rows.forEach((l, i) => {
     if (sh[i].h || hidden(i) || !l.trim()) { if (sh[i].h && masked[i][0] !== "\0") out.push(i); para = -1; return; }
     if (para >= 0 && UNDER.test(l)) {
-      const top = rows[para], table = /^[\s|:-]*-[\s|:-]*$/.test(rows[para + 1]) && rows[para + 1].includes("|");
+      const top = rows[para], table = divider(rows[para + 1]) && rows[para + 1].includes("|");
       if (!table && !/^\s*([-*+>]|\d+[.)])(\s|$)/.test(top)) for (let k = para; k <= i; k++) out.push(k);
       para = -1; return;
     }
@@ -187,7 +266,7 @@ function parts(text, tags) {
     let room = ROOM; if (solid(i)) while (i0 - i < REACH && solid(i - 1) && (room -= rows[i - 1].length) >= 0) i--;
     room = ROOM; if (solid(j)) while (j - j0 < REACH && solid(j + 1) && (room -= rows[j + 1].length) >= 0) j++;
     for (let k = i; k <= j; k++) full(k);
-    if (!sh[i0].code && rows[i0].includes("|")) { let k = i0; while (solid(k - 1) && !sh[k - 1].code && rows[k - 1].includes("|")) k--; if (/^[\s>|:-]*-[\s|:-]*$/.test(rows[k + 1] || "")) { full(k); full(k + 1); } }
+    if (!sh[i0].code && rows[i0].includes("|")) { let k = i0; while (solid(k - 1) && !sh[k - 1].code && rows[k - 1].includes("|")) k--; if (divider(rows[k + 1] || "")) { full(k); full(k + 1); } }
     return [i, j];
   });
   for (const [i, j] of spans) {
@@ -215,6 +294,7 @@ function prompt4(docs, opt) {
   if (edits) o.push("- Change only what is listed. Leave all other wording, headings, links and formatting exactly as they are.");
   o.push("- Line numbers are from my copy. If they don't match, go by the quoted text.");
   if (ask) o.push("- For items marked Question, answer me and don't edit the file.");
+  if (all.some(t => t.kind === "comment")) o.push("- For items marked Comment, use my comment to settle that point and update the text to match. If it doesn't settle it, ask me.");
   if (edits) o.push("- If a note is unclear, ask me before changing that part.");
   if (file === "around") o.push(`- To keep this short, only the parts around each note are included. If you need more, open the file if you can, or ask me for it.`);
   let n = 0;
@@ -248,4 +328,4 @@ function prompt4(docs, opt) {
     : `Edit the ${many ? "files" : "file"} directly, then give me a short list of what you changed, by note number.`);
   return o.join("\n") + "\n";
 }
-module.exports = { KINDS, NEEDS_NOTE, clean, starts, lineAt, shape, check, shift, before, findAgain, blankAgain, around, reanchor, parts, prompt4 };
+module.exports = { KINDS, NEEDS_NOTE, clean, starts, lineAt, shape, check, openItems, shift, before, findAgain, blankAgain, around, reanchor, parts, prompt4 };

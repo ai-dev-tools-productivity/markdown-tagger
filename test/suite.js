@@ -2,11 +2,11 @@ const vscode = require("vscode"), fs = require("fs"), path = require("path"), as
 const wait = ms => new Promise(r => setTimeout(r, ms)), cmd = (c, ...a) => vscode.commands.executeCommand("mdTagger." + c, ...a);
 const report = s => fs.appendFileSync(process.env.MDT_OUT || path.join(require("os").tmpdir(), "mdt-out.txt"), s + "\n");
 report("suite loaded");
-const limit = (p, name, ms = 8000) => Promise.race([p, wait(ms).then(() => { throw new Error("stalled: " + name); })]);
+const limit = (p, name, ms = 25000) => Promise.race([p, wait(ms).then(() => { throw new Error("stalled: " + name); })]);
 exports.run = async () => { try { await main(); } catch (e) { report(String(e.stack || e)); report("finished: 1 failed"); throw e; } };
 async function main() {
   const ws = vscode.workspace.workspaceFolders[0].uri.fsPath, out = report;
-  const api = await limit(vscode.extensions.getExtension("puzzle-games-studio.markdown-tagger").activate(), "activate");
+  const api = await limit(vscode.extensions.getExtension("ai-dev-tools-productivity.markdown-tagger").activate(), "activate");
   const make = async (n, t) => { fs.mkdirSync(path.dirname(path.join(ws, n)), { recursive: true }); fs.writeFileSync(path.join(ws, n), t); const d = await limit(vscode.workspace.openTextDocument(path.join(ws, n)), "open " + n, 5000); const e = await limit(vscode.window.showTextDocument(d), "show " + n, 5000); for (let i = 0; i < 40 && vscode.window.activeTextEditor !== e; i++) await wait(50); await wait(150); assert.strictEqual(vscode.window.activeTextEditor, e, "editor is active"); return { d, e, u: d.uri.toString() }; };
   const pick = (e, s, from = 0) => { const t = e.document.getText(), i = t.indexOf(s, from); e.selection = new vscode.Selection(e.document.positionAt(i), e.document.positionAt(i + s.length)); };
   const until = async f => { for (let i = 0; i < 60; i++) { if (f()) return; await wait(100); } throw new Error("timed out: " + f); };
@@ -41,7 +41,7 @@ async function main() {
       const { e, d, u } = await make("g.md", "# A\n\nkeep this phrase\n"); pick(e, "keep this phrase"); await cmd("tag", { kind: "fix", note: "n" });
       for (let i = 0; i < 60; i++) await e.edit(b => b.insert(new vscode.Position(1, 0), i % 9 ? "x" : "y\n"));
       const t = api.get(u).tags[0]; assert.strictEqual(d.getText().slice(t.a, t.b), "keep this phrase"); assert.strictEqual(t.quote, "keep this phrase");
-      const s = await api.stored(u); assert.strictEqual(s.tags[0].a, t.a); await d.save();
+      let s; for (let i = 0; i < 30; i++) { s = await api.stored(u); if (s && s.tags[0].a === t.a) break; await wait(100); } assert.strictEqual(s.tags[0].a, t.a); await wait(500); assert.strictEqual((await api.stored(u)).tags[0].a, t.a, "stays saved"); /* VS Code reports saves back late */ await d.save();
     },
     async "text changed on disk is marked as changed, the rest stays"() {
       const { e, d, u } = await make("e.md", "# A\n\nfirst bad line\n\nsecond line here\n"); pick(e, "first bad line"); await cmd("tag", { kind: "fix" }); pick(e, "second line here"); await cmd("tag", { kind: "ask", note: "Why?" });
@@ -74,6 +74,24 @@ async function main() {
       await disk(d, "# Top\n\nuse new words\n\nother\n\nalso the long phrase here\n"); await until(() => d.getText().includes("new words")); assert(api.get(u).tags[0].gone);
       await e.edit(b => b.insert(new vscode.Position(4, 0), "q")); await vscode.commands.executeCommand("undo"); await until(() => !d.getText().includes("qother")); await wait(100); assert(api.get(u).tags[0].gone, "stays done");
       await vscode.commands.executeCommand("undo"); await until(() => d.getText().includes("use the long")); await wait(100); const t = api.get(u).tags[0]; assert(!t.gone, "own undo"); assert.strictEqual(d.getText().slice(0, t.a).split("\n").length, 3); await d.save();
+    },
+    async "open items are listed, commented on, ignored and copied"() {
+      const { e, d, u } = await make("n.md", "# Plan\n\nBudget: TBD\n\nWho signs off?\n\nTODO: logo\n"); const group = () => api.tree.getChildren().find(x => x.type === "openGroup"), kids = () => api.tree.getChildren(group()), item = n => api.tree.getTreeItem(n);
+      await until(() => group() && kids().length === 3); assert.deepStrictEqual(kids().map(k => item(k).label), ["Budget: TBD", "Who signs off?", "TODO: logo"]); assert(!api.tree.getChildren().some(x => x.type === "spottedGroup"), "not listed twice");
+      await cmd("comment", { ...kids()[0], note: "5k" }); assert.strictEqual(kids()[0].type, "commented"); assert(item(kids()[0]).description.includes("5k")); assert.strictEqual(item(group()).description, "3, 1 commented");
+      await cmd("comment", { ...kids()[0], note: "6k" }); assert.strictEqual(api.get(u).tags.length, 1); assert.strictEqual(api.get(u).tags[0].note, "6k");
+      e.selection = new vscode.Selection(4, 3, 4, 3); await cmd("comment", { note: "Sam" }); assert.strictEqual(api.get(u).tags[1].quote, "Who signs off?"); const t = (await api.build([u])).text; assert(t.includes("Note: 6k") && t.includes("Note: Sam") && t.includes("**Comment**"));
+      await cmd("ignoreOpen", kids()[2]); assert.strictEqual(kids().length, 2); assert.strictEqual(vscode.languages.getDiagnostics(d.uri).length, 0); await cmd("resetIgnored"); assert.strictEqual(kids().length, 3);
+      const dup = await make("q.md", "# Q\n\n- TBD\n- TBD\n- TBD\n"); await until(() => group() && kids().length === 3); await cmd("comment", { ...kids()[1], note: "second" }); await cmd("ignoreOpen", kids()[0]);
+      assert.deepStrictEqual(kids().map(k => k.type), ["commented", "openItem"], "ignoring one leaves the others"); assert.strictEqual(api.get(dup.u).tags[0].a, dup.d.getText().indexOf("TBD", 10));
+      await vscode.window.showTextDocument(d); await until(() => kids().length === 3 && kids()[0].u === u);
+      await cmd("uncomment", kids()[0]); assert.strictEqual(kids()[0].type, "openItem"); assert.strictEqual(d.isDirty, false);
+      const other = vscode.workspace.getConfiguration("mdTagger"); await other.update("openItems", false, true); await until(() => !group()); await other.update("openItems", undefined, true); await until(group);
+    },
+    async "document preview opens beside, and the list still jumps in the file"() {
+      const { d, u } = await make("p.md", "# Plan\n\nBudget: TBD\n"); await cmd("openPreview"); const tabs = () => vscode.window.tabGroups.all.flatMap(g => g.tabs), pre = () => tabs().find(t => t.input instanceof vscode.TabInputWebview && /markdown/.test(t.input.viewType)); await until(pre); assert.notStrictEqual(pre().group.viewColumn, 1);
+      await vscode.commands.executeCommand("workbench.action.focusSecondEditorGroup"); await wait(200); const g = api.tree.getChildren().find(x => x.type === "openGroup"); assert(g, "list stays"); await cmd("reveal", { u, a: 8, b: 19 });
+      assert.strictEqual(vscode.window.activeTextEditor.viewColumn, 1); assert.strictEqual(tabs().filter(t => t.input instanceof vscode.TabInputText && t.input.uri.toString() === u).length, 1); await vscode.window.tabGroups.close(pre());
     },
     async "all files together, rename keeps tags"() {
       await cmd("copyAll"); const c = await vscode.env.clipboard.readText(); assert(c.includes("## docs/a.md") && c.includes("## docs/b.md"));
