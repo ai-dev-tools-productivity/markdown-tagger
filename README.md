@@ -8,7 +8,7 @@ Nothing is sent anywhere. The only output is your clipboard, and your `.md` file
 
 1. In VS Code, open the Extensions panel.
 2. Click the `...` menu at the top, then **Install from VSIX...**
-3. Pick `markdown-tagger-1.0.0.vsix`.
+3. Pick `markdown-tagger-1.0.1.vsix`.
 
 ## Use
 

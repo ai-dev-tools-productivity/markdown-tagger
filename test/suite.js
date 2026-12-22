@@ -68,6 +68,12 @@ async function main() {
       await vscode.commands.executeCommand("deleteLeft"); await until(() => d.lineCount === 5); await wait(100); assert(api.get(u).tags[0].gone); assert.strictEqual((await api.build([u])).text, "");
       await vscode.commands.executeCommand("undo"); await until(() => d.lineCount === 6); await wait(100); assert(!api.get(u).tags[0].gone); assert((await api.build([u])).n === 1); await d.save();
     },
+    async "undo elsewhere does not revive a finished tag, undoing its own change does"() {
+      const { e, d, u } = await make("m.md", "# Top\n\nuse the long phrase here\n\nother\n\nalso the long phrase here\n"); pick(e, "the long phrase here"); await cmd("tag", { kind: "fix" });
+      await disk(d, "# Top\n\nuse new words\n\nother\n\nalso the long phrase here\n"); await until(() => d.getText().includes("new words")); assert(api.get(u).tags[0].gone);
+      await e.edit(b => b.insert(new vscode.Position(4, 0), "q")); await vscode.commands.executeCommand("undo"); await until(() => !d.getText().includes("qother")); await wait(100); assert(api.get(u).tags[0].gone, "stays done");
+      await vscode.commands.executeCommand("undo"); await until(() => d.getText().includes("use the long")); await wait(100); const t = api.get(u).tags[0]; assert(!t.gone, "own undo"); assert.strictEqual(d.getText().slice(0, t.a).split("\n").length, 3); await d.save();
+    },
     async "all files together, rename keeps tags"() {
       await cmd("copyAll"); const c = await vscode.env.clipboard.readText(); assert(c.includes("## docs/a.md") && c.includes("## docs/b.md"));
       const w = new vscode.WorkspaceEdit(), to = vscode.Uri.file(path.join(ws, "notes")); w.renameFile(vscode.Uri.file(path.join(ws, "docs")), to); await vscode.workspace.applyEdit(w); await wait(500);

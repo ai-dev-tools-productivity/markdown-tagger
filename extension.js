@@ -100,7 +100,13 @@ function activate(ctx) {
     return tags.map(t0 => {
       let t = { ...t0 }; for (const c of edits) t = C.shift(t, c.s, c.e, c.n);
       const { covered, touched, ...r } = t;
-      if (t0.gone) return undo ? C.reanchor(text, [r], true)[0] : r;
+      if (t0.gone) { // only an undo that reaches this tag's own place can bring it back, and only there
+        const c = undo && edits.find(c => c.s <= t0.b && c.e >= t0.a); if (!c) return r;
+        if (!r.quote) return C.reanchor(text, [r], true)[0];
+        const from = c.s + edits.reduce((n, x) => x.s < c.s ? n + x.n - (x.e - x.s) : n, 0), to = from + c.n, len = r.quote.length;
+        let p = -1; for (let i = text.indexOf(r.quote, Math.max(0, from - len)); i >= 0 && i <= to; i = text.indexOf(r.quote, i + 1)) if (p < 0 || Math.abs(i - r.a) < Math.abs(p - r.a)) p = i;
+        return p < 0 ? r : { ...r, a: p, b: p + len, before: C.before(text, p), gone: false };
+      }
       if (!r.quote) { // a note on a blank line
         const at = C.lineAt(sn, r.a), put = l => ({ ...r, a: sn[l], b: sn[l], ...C.around(text, sn[l]) });
         if (typed && !covered) { // joined to the end of the line above (Backspace): the note still belongs after that line

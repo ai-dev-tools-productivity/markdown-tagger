@@ -2,7 +2,7 @@
   "name": "markdown-tagger",
   "displayName": "Markdown Tagger",
   "description": "Tag what needs changing in Markdown files, then copy the notes as one prompt to paste into Claude.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "publisher": "puzzle-games-studio",
   "private": true,
   "license": "UNLICENSED",
