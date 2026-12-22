@@ -8,7 +8,7 @@ Nothing is sent anywhere. The only output is your clipboard, and your `.md` file
 
 1. In VS Code, open the Extensions panel.
 2. Click the `...` menu at the top, then **Install from VSIX...**
-3. Pick `markdown-tagger-1.0.1.vsix`.
+3. Pick `markdown-tagger-1.1.0.vsix`.
 
 ## Use
 
@@ -30,7 +30,10 @@ The tag icon in the side bar lists every tag. From there you can jump to, edit o
 
 ## Settings
 
-- `mdTagger.includeFullText` (on): put the whole file in the prompt. Turn it off if you only paste into a Claude that can open the file itself.
+- `mdTagger.fileText`: how much of the file goes into the prompt.
+  - `around` (default): only the parts around each tag, so the prompt stays short. In a chat, Claude gives back just the new text for each note.
+  - `whole`: the whole file. Claude can then give back a complete updated file.
+  - `none`: only the notes. Shortest, for a Claude that can open the file itself, such as Claude Code.
 - `mdTagger.spotProblems` (on): look for likely problems.
 
 ## Develop

@@ -1,6 +1,6 @@
 // Tests for core.js. Run: node test/core.test.js
 const assert = require("assert");
-const { check, shift, before, reanchor, prompt4, clean, starts, lineAt, around } = require("../core");
+const { check, shift, before, reanchor, parts, prompt4, clean, starts, lineAt, around } = require("../core");
 const notes = t => check(t).map(x => t.slice(x.a, x.b) + " => " + x.note);
 const has = (t, re) => assert(notes(t).some(n => re.test(n)), re + " not in " + JSON.stringify(notes(t)));
 const none = t => assert.deepStrictEqual(notes(t), []);
@@ -53,13 +53,32 @@ const T = {
     const typed = "# Top\n\nfirst\ntyped words\nmiddle text here\n", b = starts(typed)[3], u = { a: b, b, quote: "", kind: "add", note: "n", ...around(typed, b) };
     const r = reanchor(typed, [u]); assert.strictEqual(r[0].a, b); assert(prompt4([{ name: "x.md", text: typed, tags: r }], {}).includes('Line 4, under "Top")\n   Place: right before "typed words"'));
   },
+  "only the parts around each tag"() {
+    const far = "filler line\n\n".repeat(200), long = "word ".repeat(100).trim(), text = "# T\n\n" + far + "before\n\n" + long + "\n\nafter\n\n" + far + "|a|b|\n|-|-|\n" + "|1|2|\n".repeat(30) + "|9|\n";
+    const tag = (q, o) => ({ a: text.indexOf(q), b: text.indexOf(q) + q.length, quote: q, kind: "fix", note: "", ...o }), a = tag(long), p = prompt4([{ name: "x.md", text, tags: [a] }], {});
+    assert(p.length < 2500 && p.includes("before\n\n" + long + "\n\nafter\n")); assert(p.includes("Don't write out the whole file")); assert(!p.includes("All headings")); assert(p.length < prompt4([{ name: "x.md", text, tags: [a] }], { file: "whole" }).length / 2);
+    const row = parts(text, [tag("|9|")]); assert.deepStrictEqual(row[0].rows, ["|a|b|", "|-|-|"], "table header"); assert.strictEqual(row[1].rows.length, 14);
+    assert.strictEqual(parts(text, [a, tag("after")]).length, 1, "close tags share one part");
+    const n = "x".repeat(500) + "\n\nmid\n\n" + "y".repeat(500), m = parts(n, [{ a: 502, b: 505, quote: "mid" }])[0]; assert.deepStrictEqual([m.from, m.to, m.rows[0].length, m.rows[4].length], [0, 4, 206, 206]);
+    assert.strictEqual(parts(n, [{ a: 502, b: 505 }, { a: 0, b: 3 }])[0].rows[0].length, 500, "tagged text is never cut");
+    const li = ("- " + "z".repeat(300) + "\n").repeat(20), k = 303 * 10, lp = parts(li, [{ a: k, b: k + 5 }])[0]; assert.deepStrictEqual([lp.rows.length, lp.rows[2].length], [5, 302], "long list lines");
+    const h = "# A\n\n[x](#zip)\n\nq\n\nq\n\n## Far\n\nz\n"; assert(prompt4([{ name: "h.md", text: h, tags: [{ a: 5, b: 14, quote: "[x](#zip)", kind: "fix", note: "" }] }], {}).includes("All headings in this file:\n```markdown\n# A\n## Far\n```"));
+    const show = (x, q) => prompt4([{ name: "h.md", text: x, tags: [{ a: x.indexOf(q), b: x.indexOf(q) + q.length, quote: q, kind: "fix", note: "" }] }], {}), un = "# Top\n\nintro\n\nSetup guide\n===========\n\nbody [x](#setup) here\n\n- item\n---\n\n## Tail\n\nend\n", all = "file:\n```markdown\n# Top\nSetup guide\n===========\n## Tail\n```";
+    assert(show(un, "[x](#setup)").includes(all)); assert(show(un, "Setup guide").includes(all)); assert(show(un, "here\n\n- item\n---\n\n## Tail").includes(all)); assert(!show(un, "intro").includes("All headings"));
+    const list = x => show("# A\n\n" + x, "# A").split("All headings in this file:\n```markdown\n")[1].split("\n```")[0];
+    for (const x of ["|a|b|\n|-|-|\n|1|2|\n---", "- item one\n  wrapped text\n---", "> q\nmore\n---", "<!--\n# hidden\n-->", "<!-- c -->\n---", "p\n\n    code\n---", "***\n---", "___\n---", "text\n***\n---", "```\n# no\n```\n---"]) assert.strictEqual(list(x), "# A", x);
+    for (const x of ["Line one\nline two\n---", "`code`\n===", "a | b\n---", "**Bold**\n---"]) assert.strictEqual(list(x), "# A\n" + x);
+    const qt = "> | a | b |\n> |---|---|\n" + "> | 1 | 2 |\n".repeat(30) + "> | 9 | 9 |\n"; assert(show(qt, "9 | 9").includes("Lines 1-2:\n```markdown\n> | a | b |"));
+    const em = show("a" + "😀".repeat(200) + "\n\nmid" + "😀".repeat(200) + "\n\nb" + "😀".repeat(200), "mid" + "😀".repeat(200)); assert.strictEqual(Buffer.from(em).toString(), em, "no split emoji");
+    assert.strictEqual(parts("a\n\n\n\nb", [{ a: 3, b: 3, quote: "" }])[0].rows.length, 5); assert(parts("", [{ a: 0, b: 0, quote: "" }]).length);
+  },
   "prompt text"() {
     const text = "# T\n\n## S\n\nbad words\n\n````\n```\n````\n", a = text.indexOf("bad"), d = { name: "x.md", text, tags: [{ a, b: a + 9, quote: "bad words", kind: "rewrite", note: "" }] };
-    const p = prompt4([d], { full: true, overall: "Be kind" });
+    const p = prompt4([d], { file: "whole", overall: "Be kind" });
     assert(/\*\*Rewrite\*\* \(Line 5, under "S"\)/.test(p)); assert(p.includes("Overall: Be kind")); assert(p.includes("`````markdown\n# T")); assert(p.includes("Rewrite this so it is clearer"));
-    const q = prompt4([d], { full: false }); assert(!q.includes("Current text")); assert(q.includes("Edit the file directly"));
+    const q = prompt4([d], { file: "none" }); assert(!q.includes("Current text")); assert(q.includes("Edit the file directly"));
     d.tags[0].gone = true; assert.strictEqual(prompt4([d], {}), "");
-    const ask = prompt4([{ ...d, tags: [{ a, b: a + 9, quote: "bad words", kind: "ask", note: "Why?" }] }], { full: false }); assert(ask.startsWith("Please answer")); assert(!/Edit the file/.test(ask));
+    const ask = prompt4([{ ...d, tags: [{ a, b: a + 9, quote: "bad words", kind: "ask", note: "Why?" }] }], { file: "none" }); assert(ask.startsWith("Please answer")); assert(!/Edit the file/.test(ask));
   }
 };
 let bad = 0;

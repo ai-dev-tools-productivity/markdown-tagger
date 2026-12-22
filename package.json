@@ -2,7 +2,7 @@
   "name": "markdown-tagger",
   "displayName": "Markdown Tagger",
   "description": "Tag what needs changing in Markdown files, then copy the notes as one prompt to paste into Claude.",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "publisher": "puzzle-games-studio",
   "private": true,
   "license": "UNLICENSED",
@@ -73,7 +73,7 @@
     "configuration": {
       "title": "Markdown Tagger",
       "properties": {
-        "mdTagger.includeFullText": { "type": "boolean", "default": true, "description": "Include the whole file in the copied prompt. Turn off if you only paste into a Claude that can open the file itself." },
+        "mdTagger.fileText": { "type": "string", "enum": ["around", "whole", "none"], "default": "around", "enumDescriptions": ["Only the parts around each tag. Keeps the prompt short.", "The whole file. Use it when Claude should see everything or give back a complete file.", "Nothing but the notes. Shortest, for a Claude that can open the file itself, such as Claude Code."], "description": "How much of the file to include in the copied prompt." },
         "mdTagger.spotProblems": { "type": "boolean", "default": true, "description": "Point out likely problems in Markdown files: leftover TODOs, broken heading links, empty sections, repeated words, uneven tables and more." }
       }
     },

@@ -255,7 +255,7 @@ function activate(ctx) {
       let d; try { d = openDoc(u) || await vscode.workspace.openTextDocument(vscode.Uri.parse(u)); } catch (e) { missing.push(nameOf(vscode.Uri.parse(u))); continue; }
       const text = textOf(d); docs.push({ name: nameOf(d.uri), text, tags: C.reanchor(text, get(u).tags) });
     }
-    return { missing, n: docs.reduce((a, d) => a + d.tags.filter(t => !t.gone).length, 0), text: C.prompt4(docs, { overall: store.get("overall"), full: cfg("includeFullText") }) };
+    return { missing, n: docs.reduce((a, d) => a + d.tags.filter(t => !t.gone).length, 0), text: C.prompt4(docs, { overall: store.get("overall"), file: cfg("fileText") }) };
   }
   async function copy(uris) {
     const r = await build(uris);

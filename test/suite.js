@@ -17,7 +17,8 @@ async function main() {
       pick(e, "Pack very light bags."); await cmd("tag", { kind: "rewrite", note: "Say how light" });
       assert.strictEqual(api.get(u).tags[0].quote, "Pack very light bags."); await cmd("copy"); const c = await vscode.env.clipboard.readText();
       for (const x of ["`docs/a.md`", '(Line 7, under "Bags")', "Note: Say how light", "Pack very light bags."]) assert(c.includes(x), x);
-      assert.strictEqual(d.isDirty, false); assert.strictEqual(fs.readFileSync(d.uri.fsPath, "utf8").includes("Say how light"), false);
+      assert(c.includes("## Parts of docs/a.md") && !c.includes("at at six"), "only the parts");
+      const conf = () => vscode.workspace.getConfiguration("mdTagger"); for (const [v, yes] of [["whole", "## Current text of docs/a.md"], ["none", "Edit the file directly"]]) { await conf().update("fileText", v, true); const t = (await api.build([u])).text; assert(t.includes(yes) && !t.includes("## Parts of"), v); } await conf().update("fileText", undefined, true); assert.strictEqual(d.isDirty, false); assert.strictEqual(fs.readFileSync(d.uri.fsPath, "utf8").includes("Say how light"), false);
     },
     async "spotted problems show, can be tagged and ignored"() {
       const { d, u } = await make("docs/b.md", "# A\n\nTODO: write\n\nthe the end\n"); const diag = () => vscode.languages.getDiagnostics(d.uri).filter(x => x.source === "Markdown Tagger"); await until(() => diag().length === 2); const g = diag(); assert.strictEqual(g.length, 2);

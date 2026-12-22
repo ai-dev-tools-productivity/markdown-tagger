@@ -156,7 +156,55 @@ function where(doc, t, st, sh) {
   let head = ""; for (let k = i; k >= 0; k--) if (sh[k].h) { if (k !== i) head = sh[k].title; break; }
   return { i, j, label: i === j ? `Line ${i + 1}` : `Lines ${i + 1}-${j + 1}`, head };
 }
+// Only the lines Claude needs: each tag's own paragraph, the written line on either side, and a table's header.
+// Returns runs of lines: [{from, to, rows}], line numbers from 0.
+// Shorten without splitting an emoji in half.
+const first = (s, n) => s.slice(0, n).replace(/[\uD800-\uDBFF]$/, ""), last = (s, n) => s.slice(-n).replace(/^[\uDC00-\uDFFF]/, "");
+// Line numbers of all headings, every line of an underlined one. Skips comments, code, lists, quotes, tables and rules.
+function headings(text, rows, sh) {
+  const masked = plain(text, rows, sh), out = [], UNDER = /^ {0,3}(=+|-+)\s*$/;
+  const hidden = i => sh[i].code || masked[i].includes("\0") && !masked[i].replace(/[\0\s]/g, "") && !/^ {0,3}`/.test(rows[i]);
+  let para = -1; // first line of the paragraph we are in
+  rows.forEach((l, i) => {
+    if (sh[i].h || hidden(i) || !l.trim()) { if (sh[i].h && masked[i][0] !== "\0") out.push(i); para = -1; return; }
+    if (para >= 0 && UNDER.test(l)) {
+      const top = rows[para], table = /^[\s|:-]*-[\s|:-]*$/.test(rows[para + 1]) && rows[para + 1].includes("|");
+      if (!table && !/^\s*([-*+>]|\d+[.)])(\s|$)/.test(top)) for (let k = para; k <= i; k++) out.push(k);
+      para = -1; return;
+    }
+    if (/^ {0,3}([-*_])\s*(\1\s*){2,}$/.test(l)) { para = -1; return; }
+    if (para < 0) para = i;
+  });
+  return out;
+}
+const REACH = 12, ROOM = 400, SIDE = 200; // lines and characters either way, length of a neighbouring line
+function parts(text, tags) {
+  const rows = text.split("\n"), st = starts(text), sh = shape(rows), keep = new Map(), full = i => keep.set(i, rows[i]);
+  const solid = i => i >= 0 && i < rows.length && !!(rows[i].trim() || sh[i].code);
+  const side = (i, cut) => { if (i >= 0 && i < rows.length && !keep.has(i)) keep.set(i, rows[i].length > SIDE ? cut(rows[i]) : rows[i]); };
+  const spans = tags.map(t => {
+    let i = lineAt(st, t.a), j = lineAt(st, Math.max(t.a, t.b - 1)); const i0 = i, j0 = j;
+    let room = ROOM; if (solid(i)) while (i0 - i < REACH && solid(i - 1) && (room -= rows[i - 1].length) >= 0) i--;
+    room = ROOM; if (solid(j)) while (j - j0 < REACH && solid(j + 1) && (room -= rows[j + 1].length) >= 0) j++;
+    for (let k = i; k <= j; k++) full(k);
+    if (!sh[i0].code && rows[i0].includes("|")) { let k = i0; while (solid(k - 1) && !sh[k - 1].code && rows[k - 1].includes("|")) k--; if (/^[\s>|:-]*-[\s|:-]*$/.test(rows[k + 1] || "")) { full(k); full(k + 1); } }
+    return [i, j];
+  });
+  for (const [i, j] of spans) {
+    let p = i - 1, n = j + 1; while (p >= 0 && !rows[p].trim()) p--; while (n < rows.length && !rows[n].trim()) n++;
+    side(p, l => "[...] " + last(l, SIDE)); side(n, l => first(l, SIDE) + " [...]");
+  }
+  const out = [];
+  for (const i of [...keep.keys()].sort((x, y) => x - y)) {
+    const run = out[out.length - 1];
+    if (run && rows.slice(run.to + 1, i).every(l => !l.trim())) { for (let k = run.to + 1; k < i; k++) run.rows.push(rows[k]); run.rows.push(keep.get(i)); run.to = i; }
+    else out.push({ from: i, to: i, rows: [keep.get(i)] });
+  }
+  return out;
+}
+// opt.file: "around" (the parts around each tag), "whole" or "none"
 function prompt4(docs, opt) {
+  const file = opt.file || "around";
   const list = docs.map(d => ({ d, tags: d.tags.filter(t => !t.gone).sort((x, y) => x.a - y.a) })).filter(x => x.tags.length);
   if (!list.length) return "";
   const all = list.flatMap(x => x.tags), many = list.length > 1, ask = all.some(t => t.kind === "ask"), edits = all.some(t => t.kind !== "ask");
@@ -168,6 +216,7 @@ function prompt4(docs, opt) {
   o.push("- Line numbers are from my copy. If they don't match, go by the quoted text.");
   if (ask) o.push("- For items marked Question, answer me and don't edit the file.");
   if (edits) o.push("- If a note is unclear, ask me before changing that part.");
+  if (file === "around") o.push(`- To keep this short, only the parts around each note are included. If you need more, open the file if you can, or ask me for it.`);
   let n = 0;
   for (const { d, tags } of list) {
     const st = starts(d.text), sh = shape(d.text.split("\n"));
@@ -176,16 +225,27 @@ function prompt4(docs, opt) {
       const w = where(d, t, st, sh);
       o.push("", `${++n}. **${KINDS[t.kind][0]}** (${w.label}${w.head ? `, under "${w.head}"` : ""})`);
       if (t.quote.trim()) {
-        const q = t.quote.length > 700 ? t.quote.slice(0, 330) + "\n[... middle left out here ...]\n" + t.quote.slice(-330) : t.quote, f = fenceFor(q);
+        const [max, end] = file === "around" ? [240, 90] : [700, 330]; // the parts below hold the full text
+        const q = t.quote.length > max ? first(t.quote, end) + "\n[... middle left out here ...]\n" + last(t.quote, end) : t.quote, f = fenceFor(q);
         o.push("   Text:", "   " + f + "text", ...q.split("\n").map(x => "   " + x), "   " + f);
       } else o.push(d.text.split("\n")[w.i].trim() ? `   Place: right before "${d.text.split("\n")[w.i].trim().slice(0, 80)}"` : "   Text: (blank line)");
       o.push("   Note: " + (t.note.trim() || KINDS[t.kind][1]).split("\n").join("\n   "));
     }
   }
-  if (opt.full) for (const { d } of list) { const f = fenceFor(d.text); o.push("", `## Current text of ${name(d)}`, "", f + "markdown", d.text.replace(/\n$/, ""), f); }
-  if (edits) o.push("", opt.full
+  if (file === "around") for (const { d, tags } of list) {
+    const rows = d.text.split("\n"), sh = shape(rows), st = starts(d.text);
+    o.push("", `## Parts of ${name(d)}`);
+    for (const p of parts(d.text, tags)) { const s = p.rows.join("\n"), f = fenceFor(s); o.push("", p.from === p.to ? `Line ${p.from + 1}:` : `Lines ${p.from + 1}-${p.to + 1}:`, f + "markdown", s, f); }
+    // heading and link-to-heading notes need the file's headings
+    const heads = headings(d.text, rows, sh);
+    if (tags.some(t => t.quote.includes("](#") || t.quote.trim() && heads.some(i => i >= lineAt(st, t.a) && i <= lineAt(st, t.b - 1)))) { const s = heads.map(i => rows[i]).join("\n"); if (s) { const f = fenceFor(s); o.push("", "All headings in this file:", f + "markdown", s, f); } }
+  }
+  if (file === "whole") for (const { d } of list) { const f = fenceFor(d.text); o.push("", `## Current text of ${name(d)}`, "", f + "markdown", d.text.replace(/\n$/, ""), f); }
+  if (edits) o.push("", file === "around"
+    ? `If you can edit ${many ? "these files" : "this file"} on my computer, edit ${many ? "them" : "it"} directly and finish with a short list of what you changed, by note number. Otherwise give me only the new text for each note, by note number, each in its own Markdown code block. Don't write out the whole file.`
+    : file === "whole"
     ? `If you can edit ${many ? "these files" : "this file"} on my computer, edit ${many ? "them" : "it"} directly. Otherwise give me the complete updated ${many ? "files, each in its own" : "file in one"} Markdown code block. Finish with a short list of what you changed, by note number.`
     : `Edit the ${many ? "files" : "file"} directly, then give me a short list of what you changed, by note number.`);
   return o.join("\n") + "\n";
 }
-module.exports = { KINDS, NEEDS_NOTE, clean, starts, lineAt, shape, check, shift, before, findAgain, blankAgain, around, reanchor, prompt4 };
+module.exports = { KINDS, NEEDS_NOTE, clean, starts, lineAt, shape, check, shift, before, findAgain, blankAgain, around, reanchor, parts, prompt4 };
