@@ -48,3 +48,7 @@ The **Open Document Preview** button at the top of the panel shows the formatted
 - `node test/core.test.js` tests the logic. `node test/run.js` runs the extension in a real VS Code with a throwaway profile.
 - `npm run package` builds the `.vsix`.
 - To publish a version: set it in `package.json`, describe it in `CHANGELOG.md`, build and commit the `.vsix`, then push a tag such as `v1.2.1`. GitHub creates the release with those notes and the file.
+
+## License
+
+[MIT](LICENSE)
